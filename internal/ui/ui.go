@@ -73,6 +73,7 @@ type Options struct {
 	ChatTimeout time.Duration // whole chat request, default 4m
 	Live        LiveDialer    // nil disables voice
 	VoiceModel  string
+	Avatar      Avatar // nil disables the video call
 	Usage       *usage.Tracker
 	Workspace   string
 	Version     string
@@ -105,7 +106,12 @@ func Handler(o Options) http.Handler {
 	}
 	mux := http.NewServeMux()
 	files := http.FileServer(http.FS(sub))
-	mux.Handle("GET /", secure(noCache(files)))
+	// The video call's client also talks HTTPS to its room's server.
+	connect := "'self' ws: wss:"
+	if o.Avatar != nil {
+		connect += " https:"
+	}
+	mux.Handle("GET /", secure(connect, noCache(files)))
 	mux.HandleFunc("GET /api/config", o.config)
 	mux.HandleFunc("GET /api/issues", o.tool("get_issues"))
 	mux.HandleFunc("GET /api/events", o.tool("get_events"))
@@ -117,12 +123,14 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("POST /api/chat", o.chat)
 	mux.HandleFunc("GET /api/chat/history", o.history)
 	mux.HandleFunc("GET /api/voice", o.voice)
+	mux.HandleFunc("POST /api/avatar", o.startAvatar)
+	mux.HandleFunc("DELETE /api/avatar/{id}", o.stopAvatar)
 	return mux
 }
 
-func secure(h http.Handler) http.Handler {
+func secure(connect string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; media-src 'self' blob:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src "+connect+"; img-src 'self' data:; media-src 'self' blob:")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		h.ServeHTTP(w, r)
@@ -147,6 +155,7 @@ func (o Options) config(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"chat":        o.Chat != nil && o.Chat.LLM != nil,
 		"voice":       o.Live != nil && o.Chat != nil,
+		"avatar":      o.Avatar != nil,
 		"chat_model":  o.ChatModel,
 		"voice_model": o.VoiceModel,
 		"workspace":   o.Workspace,

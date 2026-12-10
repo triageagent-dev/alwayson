@@ -1,6 +1,7 @@
 import { streamChat } from './api.js';
 import { el, svg } from './dom.js';
 import { Voice } from './voice.js';
+import { AvatarCall } from './avatar.js';
 import { renderMarkdown } from './markdown.js';
 import { api } from './api.js';
 
@@ -19,14 +20,17 @@ export function mountChat(root, config, hooks = {}) {
   const voiceBtn = iconButton('mic', idleVoiceTip, micIcon());
   voiceBtn.disabled = !config.voice;
   voiceBtn.setAttribute('aria-pressed', 'false');
+  const videoBtn = config.avatar ? iconButton('video', 'Start video call', videoIcon()) : null;
+  videoBtn?.setAttribute('aria-pressed', 'false');
+  const stage = el('div', { class: 'avatar-stage hidden' });
   const sendBtn = iconButton('send', 'Send message', sendIcon());
   sendBtn.type = 'submit';
   const hint = el('div', { class: 'chat-voice-hint hidden', 'aria-live': 'polite' });
   const form = el('form', { class: 'chat-input', onsubmit: (e) => { e.preventDefault(); send(); } },
-    input, el('div', { class: 'chat-side' }, el('div', { class: 'chat-actions' }, sendBtn, voiceBtn), hint));
+    input, el('div', { class: 'chat-side' }, el('div', { class: 'chat-actions' }, sendBtn, voiceBtn, ...(videoBtn ? [videoBtn] : [])), hint));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   input.addEventListener('input', syncSend);
-  root.append(el('div', { class: 'bar' }, el('span', {}, `chat · ${config.chat_model || 'off'}`), status), log, form);
+  root.append(el('div', { class: 'bar' }, el('span', {}, `chat · ${config.chat_model || 'off'}`), status), stage, log, form);
 
   const services = new Set();
   const loadServices = async () => {
@@ -72,7 +76,7 @@ export function mountChat(root, config, hooks = {}) {
   let seen = '';
   let joined = true;
   const syncRoom = async () => {
-    if (busy || voice || !joined) return;
+    if (busy || voice || video || !joined) return;
     try {
       const data = await api.chatHistory();
       joined = data.joined;
@@ -133,6 +137,7 @@ export function mountChat(root, config, hooks = {}) {
   }
 
   let voice = null;
+  let video = null;
   let live = { user: null, model: null };
   const transcript = (role, text) => {
     if (!live[role]) {
@@ -156,6 +161,7 @@ export function mountChat(root, config, hooks = {}) {
   }
   voiceBtn.addEventListener('click', async () => {
     if (voice) { voice.stop(); return; }
+    video?.stop(); // one microphone conversation at a time
     voice = new Voice({
       onReady: (model) => { setListening(true); note(`voice on · ${model}`); },
       onTranscript: (role, text) => transcript(role, text),
@@ -174,6 +180,28 @@ export function mountChat(root, config, hooks = {}) {
     });
     try { await voice.start(); } catch (e) { note(`voice: ${e.message}`); voice?.stop(); }
   });
+
+  function setCalling(on, text) {
+    videoBtn.classList.toggle('on', on);
+    videoBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    videoBtn.setAttribute('title', on ? 'End video call' : 'Start video call');
+    videoBtn.setAttribute('aria-label', on ? 'End video call' : 'Start video call');
+    stage.classList.toggle('hidden', !on);
+    status.textContent = text;
+  }
+  videoBtn?.addEventListener('click', async () => {
+    if (video) { video.stop(); return; }
+    voice?.stop();
+    const call = new AvatarCall({
+      onLive: () => { status.textContent = 'On a call'; },
+      onTranscript: (role, text) => (role === 'model' ? addModel(text) : add('user', text)),
+      onClose: () => { setCalling(false, ''); video = null; note('call ended'); },
+    });
+    video = call;
+    setCalling(true, 'Calling…');
+    try { await call.start(stage); } catch (e) { note(`video: ${e.message}`); call.stop(); }
+  });
+  window.addEventListener('pagehide', () => video?.release());
 }
 
 function iconButton(kind, label, icon) {
@@ -184,6 +212,12 @@ function micIcon() {
   return svg('svg', { viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
     svg('rect', { x: '9', y: '3', width: '6', height: '11', rx: '3', stroke: 'currentColor', 'stroke-width': '1.8' }),
     svg('path', { d: 'M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v4', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' }));
+}
+
+function videoIcon() {
+  return svg('svg', { viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
+    svg('rect', { x: '3', y: '6', width: '12', height: '12', rx: '2.5', stroke: 'currentColor', 'stroke-width': '1.8' }),
+    svg('path', { d: 'M15 11l6-3.5v9L15 13z', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linejoin': 'round' }));
 }
 
 function sendIcon() {

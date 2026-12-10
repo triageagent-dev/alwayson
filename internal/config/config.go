@@ -75,6 +75,9 @@ type Config struct {
 	ChatPromptKey  string
 	ChatPromptSeed string
 	VoiceModel     string
+	// Avatar is the Runway character of the web UI's video call; empty turns it off.
+	Avatar            string
+	AvatarMaxDuration time.Duration
 
 	ModelLimits        []string
 	ModelPrices        []string
@@ -267,6 +270,10 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"Local file that is the chat system prompt. On every start it is saved into x-ray memory under --chat-prompt-key, replacing the stored note when the text changed (unchanged text is skipped). Example: docs/chat-system-prompt.md.")
 	fs.StringVar(&c.VoiceModel, "voice-model", c.VoiceModel,
 		"Gemini Live model for UI voice. Empty (default) uses --gemini-live-model (gemini-3.8-live).")
+	fs.StringVar(&c.Avatar, "avatar", c.Avatar,
+		"Runway character for a video call in the UI: the id of a custom character, or preset:<name> (for example preset:cat-character). Empty (default) turns it off. Needs RUNWAYML_API_SECRET_FILE or RUNWAYML_API_SECRET; Runway bills the calls by the minute.")
+	fs.DurationVar(&c.AvatarMaxDuration, "avatar-max-duration", c.AvatarMaxDuration,
+		"Longest one video call may last (default 5m).")
 	fs.Var((*stringList)(&c.ModelLimits), "model-limit",
 		"Per-model usage cap, repeatable. Format name=rpm:10,tpm:200000,rph:200,tph:1000000,rpd:500,tpd:2000000,vpd:30,cpd:2. 0 means unlimited. name=default or * changes the conservative built-in defaults applied to every model.")
 	fs.Var((*stringList)(&c.ModelPrices), "model-price",

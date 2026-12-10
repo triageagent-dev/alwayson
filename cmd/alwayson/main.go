@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/triageagent-dev/alwayson/internal/analyzer"
 	"github.com/triageagent-dev/alwayson/internal/appwatch"
+	"github.com/triageagent-dev/alwayson/internal/avatar"
 	"github.com/triageagent-dev/alwayson/internal/chat"
 	"github.com/triageagent-dev/alwayson/internal/config"
 	"github.com/triageagent-dev/alwayson/internal/controller"
@@ -347,7 +348,13 @@ func run() error {
 			if leader != nil && durableOpts.MatrixURL != "" {
 				room = webRoom{leader}
 			}
-			srv.Handle("/", newUI(ctx, cfg, log, gem, engine.Load(), sources, store, workspace, tracker, runner, room))
+			character := newAvatar(cfg, log, engine.Load())
+			var video ui.Avatar
+			if character != nil {
+				video = character
+				defer character.Close() // Runway bills a call until it is ended
+			}
+			srv.Handle("/", newUI(ctx, cfg, log, gem, engine.Load(), sources, store, workspace, tracker, runner, room, video))
 		}
 		if leader != nil {
 			srv.Handle("/api/durable/", leader.Handler())
@@ -408,7 +415,7 @@ func newEngine(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *
 // newUI builds the web UI handler: JSON views over the in-process MCP tools,
 // chat on the engine and voice on the Live model (both need --gemini).
 func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, engine *chat.Engine,
-	sources mcpserver.Sources, store *issue.Store, workspace string, tracker *usage.Tracker, tools mcpserver.ToolRunner, room ui.Room) http.Handler {
+	sources mcpserver.Sources, store *issue.Store, workspace string, tracker *usage.Tracker, tools mcpserver.ToolRunner, room ui.Room, video ui.Avatar) http.Handler {
 	opts := ui.Options{
 		Tools:       tools,
 		Services:    sources.Services,
@@ -417,6 +424,7 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 		Issues:      store,
 		Chat:        engine, // also the tools for the views; without --gemini chat reports disabled
 		Room:        room,
+		Avatar:      video,
 		ChatModel:   cfg.ChatModel,
 		ChatTimeout: 2 * cfg.ChatTimeout,
 		VoiceModel:  firstNonEmpty(cfg.VoiceModel, cfg.GeminiLiveModel),
@@ -434,6 +442,24 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 	log.Info().Str("component", "ui").Str("listen", cfg.MCPListen).Bool("chat", engine.LLM != nil).Str("chat_model", cfg.ChatModel).
 		Bool("voice", opts.Live != nil).Str("voice_model", opts.VoiceModel).Str("prompt_key", cfg.ChatPromptKey).Msg("web UI enabled")
 	return ui.Handler(opts)
+}
+
+// newAvatar sets up the video call with the Runway character, which answers
+// with the same tools as chat and voice. Without it the UI is unchanged.
+func newAvatar(cfg config.Config, log zerolog.Logger, engine *chat.Engine) *avatar.Service {
+	if cfg.Avatar == "" {
+		return nil
+	}
+	secret, err := avatar.Secret()
+	if err == nil {
+		var svc *avatar.Service
+		if svc, err = avatar.New(avatar.Options{Avatar: cfg.Avatar, Secret: secret, MaxDuration: cfg.AvatarMaxDuration, Brain: engine, Log: log}); err == nil {
+			log.Info().Str("component", "avatar").Msg("video call enabled")
+			return svc
+		}
+	}
+	log.Warn().Err(err).Str("component", "avatar").Msg("video call disabled")
+	return nil
 }
 
 func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, xr *xray.Client, loader *prompt.Loader) {

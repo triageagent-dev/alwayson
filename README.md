@@ -51,6 +51,16 @@ posts for itself and for the spots (which hold no Matrix credential), and passes
 what the operator writes on to the running spot. In a watch, a message asks for
 a check now and `stop` ends it; in the team room, a message starts an RCA.
 
+## Video call
+
+`--avatar <id>` adds a video call button to the web UI's chat panel: a [Runway](https://docs.dev.runwayml.com/characters/) character (a custom character's id, or `preset:<name>` such as `preset:cat-character`). Runway renders the character and does the talking, with its own model; alwayson gives it the chat system prompt and answers its tool calls with the same tools as chat and voice. Chat and voice are unchanged.
+
+- Secret: `RUNWAYML_API_SECRET_FILE` or `RUNWAYML_API_SECRET`. It stays on the server.
+- Runway bills by the minute: one call at a time, at most `--avatar-max-duration` (default 5m).
+- Runway allows a tool 8 seconds and takes 10000 characters of instructions; longer ones are cut.
+- Traces have the character's tool calls (agent `leader_avatar`), not its words or tokens, so ego does not score a call.
+- The browser needs the microphone (https or localhost) and reaches Runway's room itself.
+
 ## Requirements
 
 - Go 1.27 or later
