@@ -125,11 +125,13 @@ func (o Options) voice(w http.ResponseWriter, r *http.Request) {
 	o.Log.Info().Str("model", o.VoiceModel).Msg("voice session started")
 	_ = sendJSON(voiceOut{Type: "ready", Model: o.VoiceModel})
 
+	turns := newVoiceTurns(ctx, o.VoiceModel)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer cancel()
-		o.pumpLive(ctx, sess, send, sendJSON)
+		defer turns.complete(false)
+		o.pumpLive(ctx, sess, turns, send, sendJSON)
 	}()
 	if o.Usage != nil {
 		go func() {
@@ -174,6 +176,7 @@ func (o Options) voice(w http.ResponseWriter, r *http.Request) {
 				_ = sess.SendAudioEnd()
 			case "text":
 				if t := strings.TrimSpace(in.Text); t != "" {
+					turns.heard(t)
 					_ = sess.SendRealtimeText(t)
 				}
 			}
@@ -207,7 +210,7 @@ func (o Options) liveConfig(ctx context.Context) *genai.LiveConnectConfig {
 }
 
 // pumpLive forwards Live messages to the browser and answers tool calls.
-func (o Options) pumpLive(ctx context.Context, sess LiveSession, send func(int, []byte) error, sendJSON func(voiceOut) error) {
+func (o Options) pumpLive(ctx context.Context, sess LiveSession, turns *voiceTurns, send func(int, []byte) error, sendJSON func(voiceOut) error) {
 	for {
 		msg, err := sess.Receive()
 		if err != nil {
@@ -219,11 +222,14 @@ func (o Options) pumpLive(ctx context.Context, sess LiveSession, send func(int, 
 		if msg == nil {
 			continue
 		}
+		turns.used(msg.UsageMetadata)
 		if sc := msg.ServerContent; sc != nil {
 			if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
+				turns.heard(sc.InputTranscription.Text)
 				_ = sendJSON(voiceOut{Type: "transcript", Role: "user", Text: sc.InputTranscription.Text, Finished: sc.InputTranscription.Finished})
 			}
 			if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
+				turns.spoke(sc.OutputTranscription.Text)
 				_ = sendJSON(voiceOut{Type: "transcript", Role: "model", Text: sc.OutputTranscription.Text, Finished: sc.OutputTranscription.Finished})
 			}
 			if sc.ModelTurn != nil {
@@ -241,9 +247,11 @@ func (o Options) pumpLive(ctx context.Context, sess LiveSession, send func(int, 
 				}
 			}
 			if sc.Interrupted {
+				turns.interrupted()
 				_ = sendJSON(voiceOut{Type: "interrupted"})
 			}
 			if sc.TurnComplete {
+				turns.complete(true)
 				_ = sendJSON(voiceOut{Type: "turn_complete"})
 			}
 		}
@@ -254,7 +262,7 @@ func (o Options) pumpLive(ctx context.Context, sess LiveSession, send func(int, 
 					continue
 				}
 				_ = sendJSON(voiceOut{Type: "tool", Name: fc.Name})
-				resps = append(resps, &genai.FunctionResponse{ID: fc.ID, Name: fc.Name, Response: o.Chat.CallTool(ctx, fc.Name, fc.Args)})
+				resps = append(resps, &genai.FunctionResponse{ID: fc.ID, Name: fc.Name, Response: turns.call(ctx, o.Chat, fc.Name, fc.Args)})
 			}
 			if err := sess.SendToolResponse(resps); err != nil {
 				_ = sendJSON(voiceOut{Type: "error", Text: "tool response: " + err.Error()})

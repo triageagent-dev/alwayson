@@ -41,7 +41,7 @@ func (c *Client) recordUsage(model, component string, u Usage, latency time.Dura
 		Tokens:    int64(u.TotalTokens),
 		Latency:   latency,
 		Err:       callErr != nil,
-		Traced:    component != usage.ComponentVoice,
+		Traced:    true,
 	})
 }
 

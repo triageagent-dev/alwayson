@@ -81,8 +81,9 @@ func Model(ctx context.Context, model, agent, system string, input []Message) (c
 	if a := Agent(ctx); a != "" {
 		agent = a
 	}
-	ctx, span := otel.Tracer(scope).Start(ctx, "generate_content "+model, trace.WithAttributes(
+	ctx, span := otel.Tracer(scope).Start(ctx, "generate_content "+model, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
 		attribute.String("gen_ai.operation.name", "generate_content"),
+		attribute.String("gen_ai.provider.name", provider(model)),
 		attribute.String("gen_ai.request.model", model),
 		attribute.String("gen_ai.agent.name", agent),
 	))
@@ -130,9 +131,26 @@ func Tool(ctx context.Context, name string, args map[string]any) (context.Contex
 	}
 }
 
+// Input puts what was said on a span that was started before it was known.
+func Input(ctx context.Context, text string) {
+	span := trace.SpanFromContext(ctx)
+	if Capture() && text != "" && span.IsRecording() {
+		span.SetAttributes(attribute.String("gen_ai.input.messages", messages([]Message{{"user", text}})))
+	}
+}
+
+// provider is the conventions' name for who serves a model.
+func provider(model string) string {
+	if strings.HasPrefix(model, "claude") {
+		return "anthropic"
+	}
+	return "gcp.gemini"
+}
+
 func finish(span trace.Span, err error) {
 	if err != nil {
 		span.SetStatus(codes.Error, clip(err.Error()))
+		span.SetAttributes(attribute.String("error.type", "_OTHER"))
 	}
 	span.End()
 }

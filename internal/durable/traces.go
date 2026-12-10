@@ -141,7 +141,9 @@ func Spend(ctx context.Context, o Options) (gate func() error, observe func(usag
 		return t.up(ctx)
 	}
 	observe = func(e usage.Event) {
-		if e.Traced {
+		// A voice call's turns are traced where they happen; its running time
+		// is not a model call.
+		if e.Traced || e.Voice > 0 {
 			return
 		}
 		at := e.At
