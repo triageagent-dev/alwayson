@@ -12,6 +12,8 @@ import (
 	"github.com/triageagent-dev/alwayson/internal/gemini"
 	"github.com/triageagent-dev/alwayson/internal/usage"
 	"google.golang.org/genai"
+
+	"github.com/triageagent-dev/alwayson/internal/agentspan"
 )
 
 // Gemini calls a Gemini model with Models.GenerateContent and function
@@ -124,7 +126,9 @@ func (g Gemini) Generate(ctx context.Context, req Request) (Response, error) {
 		}
 		cfg.ToolConfig = &genai.ToolConfig{FunctionCallingConfig: fc}
 	}
+	ctx, end := agentspan.Model(ctx, model, "leader_"+firstNonEmpty(g.Name, "llm"), req.System, spanMessages(req.Turns))
 	resp, err := g.call(ctx, model, contents, cfg)
+	end(spanAnswer(resp), spanUsage(resp), err)
 	if err != nil {
 		return Response{}, err
 	}
@@ -211,7 +215,7 @@ func recordLLM(g Gemini, model, comp string, resp *genai.GenerateContentResponse
 	if g.Client == nil || g.Client.Tracker == nil {
 		return
 	}
-	ev := usage.Event{Model: model, Component: comp, Latency: latency, Err: callErr != nil}
+	ev := usage.Event{Model: model, Component: comp, Latency: latency, Err: callErr != nil, Traced: true}
 	if resp != nil && resp.UsageMetadata != nil {
 		u := resp.UsageMetadata
 		ev.Input = int64(u.PromptTokenCount)

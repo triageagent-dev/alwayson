@@ -316,7 +316,7 @@ func TestJudgeReadsTheControllersStatus(t *testing.T) {
 }
 
 func TestToolSchemasBuild(t *testing.T) {
-	require.Len(t, (&Leader{}).Tools(nil).Specs(), 4)
+	require.Len(t, (&Leader{}).Tools(nil).Specs(), 6)
 	_, err := (&Leader{}).Tools(nil).Call(context.Background(), "start_rca", map[string]any{"subject": "x"})
 	require.ErrorIs(t, err, ErrNotReady)
 }

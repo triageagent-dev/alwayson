@@ -111,7 +111,7 @@ func (t *traces) start(ctx context.Context, service, tenant, agent string, extra
 	}
 	provider := googleadk.NewReplaySafeTracerProvider(
 		// A spot is removed as soon as it has answered: send quickly.
-		sdktrace.WithBatcher(exporter, sdktrace.WithBatchTimeout(500*time.Millisecond)),
+		sdktrace.WithBatcher(asGenAI{exporter}, sdktrace.WithBatchTimeout(500*time.Millisecond)),
 		sdktrace.WithResource(resource.NewSchemaless(attrs...)),
 	)
 	otel.SetTracerProvider(provider)
@@ -141,6 +141,9 @@ func Spend(ctx context.Context, o Options) (gate func() error, observe func(usag
 		return t.up(ctx)
 	}
 	observe = func(e usage.Event) {
+		if e.Traced {
+			return
+		}
 		at := e.At
 		if at.IsZero() {
 			at = time.Now()

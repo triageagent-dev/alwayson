@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/rs/zerolog"
+	"github.com/triageagent-dev/alwayson/internal/agentspan"
 	"github.com/triageagent-dev/alwayson/internal/analyzer"
 	"github.com/triageagent-dev/alwayson/internal/issue"
 	"github.com/triageagent-dev/alwayson/internal/observe"
@@ -113,6 +114,8 @@ type Deps struct {
 	Rules       *rules.Store
 	Health      *HealthStore
 	Now         func() time.Time
+	// Rules is what an agent learned from its mistakes; it follows the prompt.
+	Learned func(ctx context.Context, agent string) string
 }
 
 // Runner is the reflection loop.
@@ -278,11 +281,16 @@ func (r *Runner) RunPass(ctx context.Context, ws, trigger string) (HealthRecord,
 	return r.runPass(ctx, ws, trigger, r.snapshot(ctx, ws))
 }
 
+// AgentName is the reflection's name in the traces and for its rules.
+const AgentName = "leader_reflection"
+
 func (r *Runner) runPass(ctx context.Context, ws, trigger string, snap Snapshot) (HealthRecord, error) {
 	start := r.d.Now()
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.PassTimeout)
 	defer cancel()
+	ctx, endTurn := agentspan.Turn(ctx, AgentName, "reflection pass over "+ws+" ("+trigger+")")
 	rec, err := r.pass(ctx, ws, trigger, snap)
+	endTurn(rec.Summary, err)
 	if err != nil {
 		r.d.Health.Fail(ws, r.d.Now(), err)
 		r.log.Error().Err(err).Str("workspace", ws).Str("trigger", trigger).Msg("reflection pass failed")
@@ -334,7 +342,11 @@ func (r *Runner) pass(ctx context.Context, ws, trigger string, snap Snapshot) (H
 
 	p := &passRun{r: r, ws: ws, snap: snap, items: items, rawMessages: rawEventMessages(r.d.Events)}
 	user := r.buildContext(ws, trigger, snap, items, prev)
-	out, model, calls, err := p.converse(ctx, system+contract, user)
+	rules := ""
+	if r.d.Learned != nil {
+		rules = r.d.Learned(ctx, AgentName)
+	}
+	out, model, calls, err := p.converse(ctx, system+contract+rules, user)
 	if err != nil {
 		return HealthRecord{}, err
 	}
@@ -596,7 +608,9 @@ func schemaOf[T any]() *jsonschema.Schema {
 
 func (p *passRun) callTool(ctx context.Context, c ToolCall) map[string]any {
 	r := p.r
+	ctx, done := agentspan.Tool(ctx, c.Name, c.Args)
 	res, err := p.dispatch(ctx, c)
+	done(res, err)
 	ev := r.log.Debug().Str("workspace", p.ws).Str("tool", c.Name)
 	if err != nil {
 		ev.Err(err).Msg("reflection tool call failed")

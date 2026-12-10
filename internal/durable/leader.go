@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/triageagent-dev/alwayson/internal/ego"
 	"github.com/triageagent-dev/alwayson/internal/matrix"
 	"os"
 	"strings"
@@ -305,7 +306,15 @@ func StartLeader(ctx context.Context, o Options, deps LeaderDeps) *Leader {
 		w.RegisterWorkflow(ReasoningWorkflow)
 		w.RegisterWorkflow(LoopWorkflow)
 		w.RegisterWorkflow(WatchWorkflow)
+		w.RegisterWorkflow(RSIWorkflow)
+		w.RegisterWorkflow(RuleWorkflow)
 		w.RegisterActivity(activities)
+		reader, err := egoClient(o)
+		if err != nil {
+			o.Log.Error().Err(err).Str("component", "rsi").Msg("self-correction off")
+			l.o.RSIMode = RSIOff
+		}
+		w.RegisterActivity(&RSIActivities{ego: reader})
 		if err := w.Start(); err != nil {
 			o.Log.Error().Err(err).Str("component", "durable").Msg("leader worker not started")
 			return
@@ -315,6 +324,9 @@ func StartLeader(ctx context.Context, o Options, deps LeaderDeps) *Leader {
 		if err := l.ensureLoops(ctx, c); err != nil {
 			o.Log.Warn().Err(err).Str("component", "durable").Msg("loops not started")
 		}
+		if err := l.ensureRSI(ctx, c); err != nil {
+			o.Log.Warn().Err(err).Str("component", "rsi").Msg("self-correction not started")
+		}
 		o.Log.Info().Str("component", "durable").Str("temporal", o.Address).Dur("reasoningInterval", o.ReasoningInterval).Msg("leader started")
 		if messenger != nil {
 			go l.listen(ctx, c, messenger)
@@ -322,6 +334,94 @@ func StartLeader(ctx context.Context, o Options, deps LeaderDeps) *Leader {
 		<-ctx.Done()
 	}()
 	return l
+}
+
+// egoClient reads ego's verdicts for the self-correction loop.
+func egoClient(o Options) (*ego.Client, error) {
+	c := &ego.Client{URL: o.EgoURL}
+	if o.EgoTokenFile != "" {
+		b, err := os.ReadFile(o.EgoTokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("--ego-mcp-token-file: %w", err)
+		}
+		c.Token = strings.TrimSpace(string(b))
+	}
+	return c, nil
+}
+
+// rsiSettings is the self-correction loop as the flags ask for it.
+func (l *Leader) rsiSettings() (RSISettings, error) {
+	s := RSISettings{Every: l.o.RSIInterval, Mode: l.o.RSIMode, Model: l.o.Model, MaxSteps: l.o.MaxSteps}
+	switch s.Mode {
+	case RSIOff, "":
+		s.Every = 0
+	case RSIPropose, RSIApply:
+		if l.o.EgoURL == "" {
+			return s, errors.New("--rsi-mode needs --ego-mcp-url")
+		}
+	default:
+		return s, fmt.Errorf("--rsi-mode %q: want off, propose or apply", s.Mode)
+	}
+	return s, nil
+}
+
+// ensureRSI starts the self-correction loop, or tells a running one its settings.
+func (l *Leader) ensureRSI(ctx context.Context, c client.Client) error {
+	s, err := l.rsiSettings()
+	if err != nil {
+		return err
+	}
+	if s.Every <= 0 {
+		var notFound *serviceerror.NotFound
+		if err := c.SignalWorkflow(ctx, RSIWorkflowID, "", SignalRSI, s); err != nil && !errors.As(err, &notFound) {
+			return err
+		}
+		return nil
+	}
+	_, err = c.SignalWithStartWorkflow(ctx, RSIWorkflowID, SignalRSI, s,
+		client.StartWorkflowOptions{ID: RSIWorkflowID, TaskQueue: LeaderQueue}, RSIWorkflow, RSIInput{RSISettings: s})
+	return err
+}
+
+// Rules is what an agent of the leader has learned, for its instruction.
+func (l *Leader) Rules(ctx context.Context, agent string) string {
+	if l == nil || l.client.Load() == nil || l.activities == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	text, err := l.activities.AgentRules(ctx, agent)
+	if err != nil {
+		l.o.Log.Warn().Err(err).Str("component", "rsi").Msg("rules not read")
+	}
+	return text
+}
+
+// LearnedRules lists every rule the self-correction loop made, with its state.
+func (l *Leader) LearnedRules(ctx context.Context) ([]Rule, error) {
+	c, err := l.conn()
+	if err != nil {
+		return nil, err
+	}
+	v, err := c.QueryWorkflow(ctx, RSIWorkflowID, "", QueryRules)
+	if err != nil {
+		return nil, err
+	}
+	var rules []Rule
+	err = v.Get(&rules)
+	return rules, err
+}
+
+// SelfCheck runs a self-correction pass now.
+func (l *Leader) SelfCheck(ctx context.Context) error {
+	c, err := l.conn()
+	if err != nil {
+		return err
+	}
+	if s, err := l.rsiSettings(); err != nil || s.Every <= 0 {
+		return errors.New("self-correction is off (--rsi-mode)")
+	}
+	return c.SignalWorkflow(ctx, RSIWorkflowID, "", SignalRSINow, nil)
 }
 
 // ensureLoops starts the two loops, or tells running ones their settings.

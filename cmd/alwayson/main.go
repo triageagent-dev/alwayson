@@ -327,6 +327,7 @@ func run() error {
 		}
 		deps.Chat = roomChat(&engine)
 		leader = durable.StartLeader(ctx, durableOpts, deps)
+		leaderRef.Store(leader)
 	}
 
 	if cfg.MCPListen != "" {
@@ -380,10 +381,16 @@ func run() error {
 	return ctrl.Run(ctx)
 }
 
+// learned reads the rules of the self-correction loop; the leader starts after
+// the agents that follow them are built.
+var leaderRef atomic.Pointer[durable.Leader]
+
+func learned(ctx context.Context, agent string) string { return leaderRef.Load().Rules(ctx, agent) }
+
 // newEngine is the chat of the web UI and of the team room, on --chat-model
 // (needs --gemini), with its system prompt from x-ray memory.
 func newEngine(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, xr *xray.Client, tools mcpserver.ToolRunner) *chat.Engine {
-	engine := &chat.Engine{Model: cfg.ChatModel, Tools: tools, Log: log}
+	engine := &chat.Engine{Model: cfg.ChatModel, Tools: tools, Log: log, Rules: learned}
 	if xr != nil {
 		engine.Memory = xr
 		loader := &prompt.Loader{Mem: xr, Key: cfg.ChatPromptKey, TTL: cfg.ReflectionPromptTTL, Log: log}
@@ -510,6 +517,7 @@ func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger,
 		DefaultWorkspace: workspace,
 	}, reflection.Deps{
 		LLM:         llm.Gemini{Client: gem, Timeout: cfg.ReflectionCallTimeout, Log: log, Name: "reflection"},
+		Learned:     learned,
 		Memory:      xr,
 		Tools:       tools,
 		Prompt:      prompt,

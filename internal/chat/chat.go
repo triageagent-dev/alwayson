@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/rs/zerolog"
+	"github.com/triageagent-dev/alwayson/internal/agentspan"
 	"github.com/triageagent-dev/alwayson/internal/llm"
 	mcpserver "github.com/triageagent-dev/alwayson/internal/mcp/server"
 	"github.com/triageagent-dev/alwayson/internal/usage"
@@ -60,11 +61,13 @@ type Event struct {
 
 // Engine runs chat requests.
 type Engine struct {
-	LLM          llm.LLM
-	Model        string
-	Tools        Tools
-	Memory       Memory
-	Prompt       PromptSource
+	LLM    llm.LLM
+	Model  string
+	Tools  Tools
+	Memory Memory
+	Prompt PromptSource
+	// Rules is what an agent learned from its mistakes; it follows the prompt.
+	Rules        func(ctx context.Context, agent string) string
 	MaxToolCalls int // per request, default 12
 	MaxTurns     int // model turns per request, default 8
 	MaxHistory   int // history messages kept, default 20
@@ -190,7 +193,34 @@ func (e *Engine) dispatch(ctx context.Context, name string, args map[string]any)
 
 // Run answers the last user message in history, calling tools as needed.
 // emit receives tool and text events; the final event is done or error.
+// The whole answer is one turn in the traces.
 func (e *Engine) Run(ctx context.Context, history []Message, emit func(Event)) error {
+	question := ""
+	if n := len(history); n > 0 {
+		question = history[n-1].Text
+	}
+	ctx, end := agentspan.Turn(ctx, AgentName, question)
+	var answer, failed strings.Builder
+	err := e.run(ctx, history, func(ev Event) {
+		switch ev.Type {
+		case "text":
+			answer.WriteString(ev.Text)
+		case "error":
+			failed.WriteString(ev.Text)
+		}
+		emit(ev)
+	})
+	if err == nil && failed.Len() > 0 {
+		err = errors.New(failed.String())
+	}
+	end(answer.String(), err)
+	return err
+}
+
+// AgentName is the chat's name in the traces and for its rules.
+const AgentName = "leader_chat"
+
+func (e *Engine) run(ctx context.Context, history []Message, emit func(Event)) error {
 	if e.LLM == nil {
 		err := fmt.Errorf("chat model is not configured (start with --gemini)")
 		emit(Event{Type: "error", Text: err.Error()})
@@ -215,6 +245,9 @@ func (e *Engine) Run(ctx context.Context, history []Message, emit func(Event)) e
 		return err
 	}
 	system := e.SystemPrompt(ctx)
+	if e.Rules != nil {
+		system += e.Rules(ctx, AgentName)
+	}
 	decls := e.ToolDecls()
 	calls := 0
 	force := ""
@@ -249,7 +282,10 @@ func (e *Engine) Run(ctx context.Context, history []Message, emit func(Event)) e
 				continue
 			}
 			emit(Event{Type: "tool", Tool: c.Name, Args: c.Args})
-			results = append(results, llm.ToolResult{ID: c.ID, Name: c.Name, Response: e.CallTool(ctx, c.Name, c.Args)})
+			tctx, done := agentspan.Tool(ctx, c.Name, c.Args)
+			out := e.CallTool(tctx, c.Name, c.Args)
+			done(out, nil)
+			results = append(results, llm.ToolResult{ID: c.ID, Name: c.Name, Response: out})
 		}
 		turns = append(turns, llm.Turn{Role: "tool", Results: results})
 	}

@@ -103,6 +103,8 @@ type Event struct {
 	Voice     time.Duration
 	Err       bool
 	Latency   time.Duration
+	// Traced is set when the call already has its own span.
+	Traced bool
 }
 
 func (e Event) counts() Counts {

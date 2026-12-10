@@ -23,6 +23,7 @@ const (
 	reflectionRoom = busRoomPrefix + "reflection"
 	reasoningRoom  = busRoomPrefix + "reasoning"
 	rcaRoom        = busRoomPrefix + "rca"
+	rsiRoom        = busRoomPrefix + "rsi"
 )
 
 // roleOf is the fixed identity of a spot, from its task name ao-<kind>-<id>:

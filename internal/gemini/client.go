@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/triageagent-dev/alwayson/internal/agentspan"
 	"github.com/triageagent-dev/alwayson/internal/usage"
 	"google.golang.org/genai"
 	"google.golang.org/genai/interactions/models/decisions"
@@ -213,8 +214,10 @@ func (c *Client) Decide(ctx context.Context, system, prompt string, _ *genai.Sch
 	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
 	start := time.Now()
-	resp, err := c.sdk.Decisions.Create(ctx, req)
+	sctx, end := agentspan.Model(ctx, usageModel(c.models.Decision), "leader_"+usage.ComponentDecision, system, []agentspan.Message{{Role: "user", Text: prompt}})
+	resp, err := c.sdk.Decisions.Create(sctx, req)
 	latency := time.Since(start)
+	endDecision(end, resp, err)
 	if err != nil {
 		c.recordUsage(c.models.Decision, usage.ComponentDecision, Usage{}, latency, err)
 		c.log.Warn().Str("method", "decisions").Str("model", model).Dur("latency", latency).Err(err).Msg("decisions failed")
@@ -340,14 +343,17 @@ func (c *Client) generate(ctx context.Context, model, component, prompt string, 
 	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
 	start := time.Now()
-	resp, err := c.sdk.Models.GenerateContent(ctx, model, genai.Text(prompt), cfg)
+	sctx, end := agentspan.Model(ctx, usageModel(model), "leader_"+component, "", []agentspan.Message{{Role: "user", Text: prompt}})
+	resp, err := c.sdk.Models.GenerateContent(sctx, model, genai.Text(prompt), cfg)
 	latency := time.Since(start)
 	if err != nil {
+		end("", agentspan.Usage{}, err)
 		c.recordUsage(model, component, Usage{}, latency, err)
 		c.log.Debug().Str("model", model).Dur("latency", latency).Err(err).Msg("generateContent failed")
 		return nil, err
 	}
 	out := &Result{Model: model, Text: strings.TrimSpace(resp.Text()), Usage: usageFrom(resp)}
+	end(out.Text, agentspan.Usage{Input: int64(out.Usage.PromptTokens), Output: int64(out.Usage.CandidateTokens) + int64(out.Usage.ThoughtsTokens)}, nil)
 	if expectJSON && out.Text != "" {
 		out.JSON = json.RawMessage(out.Text)
 	}
@@ -498,4 +504,18 @@ func TextFromLiveMessage(msg *genai.LiveServerMessage) string {
 		}
 	}
 	return b.String()
+}
+
+// endDecision closes the span of a decisions call with what it answered.
+func endDecision(end func(string, agentspan.Usage, error), resp *operations.CreateDecisionResponse, err error) {
+	if err != nil {
+		end("", agentspan.Usage{}, err)
+		return
+	}
+	out, rerr := resultFromDecision("", resp)
+	if rerr != nil {
+		end("", agentspan.Usage{}, rerr)
+		return
+	}
+	end(out.Text, agentspan.Usage{Input: int64(out.Usage.PromptTokens), Output: int64(out.Usage.CandidateTokens)}, nil)
 }

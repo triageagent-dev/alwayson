@@ -117,6 +117,12 @@ func (a *spot) run(ctx workflow.Context, in SpotInput, onProgress func(Progress)
 	}
 	a.inbox = nil
 	a.talked = false
+	if in.Kind != KindRSI && workflow.GetVersion(ctx, changeRules, workflow.DefaultVersion, 1) == 1 {
+		rctx := workflow.WithRetryPolicy(chatCtx(ctx), temporal.RetryPolicy{InitialInterval: time.Second, MaximumAttempts: 2})
+		if err := workflow.ExecuteActivity(rctx, leaderActs.AgentRules, agentOf(in.Kind)).Get(ctx, &in.Rules); err != nil {
+			workflow.GetLogger(ctx).Warn("rules not read", "error", err)
+		}
+	}
 	if a.room != "" && workflow.GetVersion(ctx, changeTalk, workflow.DefaultVersion, 1) == 1 {
 		var request string
 		job := workflow.GetInfo(ctx).WorkflowExecution.ID
@@ -646,6 +652,8 @@ func taskLine(in SpotInput, job string) string {
 		return "Task: find the patterns in the recent issues."
 	case KindReasoning:
 		return "Task: build knowledge from the issues and patterns."
+	case KindRSI:
+		return "Task: propose a rule that stops a failure from happening again."
 	case KindWatch:
 		return "Task: is it still broken? " + truncate(strings.TrimPrefix(first, "Problem: "), 160) + " [" + job + "]"
 	}

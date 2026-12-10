@@ -55,6 +55,11 @@ type Options struct {
 	AnthropicWorkspace string
 	AnthropicSecret    string // namespace/name the egress gateway reads
 
+	RSIMode      string // off, propose or apply
+	RSIInterval  time.Duration
+	EgoURL       string // ego's MCP endpoint
+	EgoTokenFile string
+
 	AXServer string
 	MaxSpots int
 
@@ -90,6 +95,10 @@ func (o *Options) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&o.AnthropicAccount, "anthropic-service-account", "", "Anthropic service account id")
 	fs.StringVar(&o.AnthropicWorkspace, "anthropic-workspace", "", "Anthropic workspace id")
 	fs.StringVar(&o.AnthropicSecret, "anthropic-egress-secret", "", "namespace/name of the Secret the leader keeps the access token in, for the spots' egress")
+	fs.StringVar(&o.RSIMode, "rsi-mode", RSIOff, "self-correction from ego's verdicts: off, propose (a person approves each rule) or apply")
+	fs.DurationVar(&o.RSIInterval, "rsi-interval", 15*time.Minute, "how often the self-correction loop reads ego")
+	fs.StringVar(&o.EgoURL, "ego-mcp-url", "", "ego's MCP endpoint (…/mcp); the self-correction loop reads verdicts there")
+	fs.StringVar(&o.EgoTokenFile, "ego-mcp-token-file", "", "file with an ego sender token, when ego has sign-in")
 	fs.StringVar(&o.AXServer, "ax-server", os.Getenv("AX_SERVER"), "ax-server's address, where the leader makes spots")
 	fs.IntVar(&o.MaxSpots, "max-spots", 4, "spots working at once; more jobs wait; 0 is no limit")
 	fs.IntVar(&o.MaxSteps, "agent-max-steps", defaultMaxSteps, "model calls one spot task may make")

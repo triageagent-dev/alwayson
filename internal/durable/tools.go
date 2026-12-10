@@ -35,6 +35,8 @@ const (
 	toolGetRun    = "get_investigation"
 	toolWatch     = "control_watch"
 	toolReasonNow = "run_reasoning"
+	toolSelfCheck = "run_self_check"
+	toolRules     = "list_learned_rules"
 )
 
 // leaderTools adds the leader's tools to another runner's.
@@ -65,6 +67,8 @@ func (r leaderTools) Specs() []mcpserver.ToolSpec {
 		mcpserver.ToolSpec{Name: toolGetRun, Description: "Where an investigation or watch is: state, hypothesis, report, checks.", InputSchema: schema[idArgs]()},
 		mcpserver.ToolSpec{Name: toolWatch, Description: "Stop a watch or change how often it checks.", InputSchema: schema[watchArgs]()},
 		mcpserver.ToolSpec{Name: toolReasonNow, Description: "Run the routine reasoning pass now.", InputSchema: schema[noArgs]()},
+		mcpserver.ToolSpec{Name: toolSelfCheck, Description: "Run a self-correction pass now: judge earlier rules and look for a new failure.", InputSchema: schema[noArgs]()},
+		mcpserver.ToolSpec{Name: toolRules, Description: "The rules agents learned from their failures, with their state. A person approves a proposed rule in Temporal; you cannot.", InputSchema: schema[noArgs]()},
 	)
 }
 
@@ -104,6 +108,17 @@ func (r leaderTools) Call(ctx context.Context, name string, args map[string]any)
 			return nil, err
 		}
 		return map[string]any{"state": "triggered"}, nil
+	case toolSelfCheck:
+		if err := r.l.SelfCheck(ctx); err != nil {
+			return nil, err
+		}
+		return map[string]any{"state": "triggered"}, nil
+	case toolRules:
+		rules, err := r.l.LearnedRules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"rules": rules}, nil
 	}
 	if r.next == nil {
 		return nil, fmt.Errorf("unknown tool %q", name)

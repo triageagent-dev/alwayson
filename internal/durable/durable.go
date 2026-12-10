@@ -48,6 +48,7 @@ type SpotInput struct {
 	Goal     string // used only when the room cannot be read
 	Room     string // where the leader wrote the task
 	Request  string // the id of that message
+	Rules    string // learned rules, added to the instruction
 	Model    string
 	MaxCalls int
 }
@@ -57,6 +58,8 @@ type SpotResult struct {
 	Text     string
 	Resolved bool   // a watch's verdict
 	Summary  string // what a watch saw
+	Rule     string `json:",omitempty"` // a self-correction spot's proposal
+	Reason   string `json:",omitempty"`
 }
 
 // Progress is what a spot tells the leader while it works.

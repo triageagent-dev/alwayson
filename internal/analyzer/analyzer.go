@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/triageagent-dev/alwayson/internal/agentspan"
 	"github.com/triageagent-dev/alwayson/internal/controller"
 	"github.com/triageagent-dev/alwayson/internal/issue"
 	"github.com/triageagent-dev/alwayson/internal/observe"
@@ -398,8 +399,10 @@ func (a *Analyzer) decideOne(ctx context.Context, id string) {
 		Str("issue.id", id).
 		Str("prompt", trim(FormatDecisionPrompt(in), 512)).
 		Msg("decision prompt")
-	dec, err := a.decider.Decide(dctx, in)
+	tctx, endTurn := agentspan.Turn(dctx, "leader_decision", FormatDecisionPrompt(in))
+	dec, err := a.decider.Decide(tctx, in)
 	latency := time.Since(start)
+	endTurn(string(dec.Severity), err)
 	if err != nil {
 		reason := "decision error"
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(dctx.Err(), context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "deadline exceeded") {
