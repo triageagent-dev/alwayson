@@ -174,3 +174,11 @@ func TestNoRulesWhenOff(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+// A spot's traces and its rules must go by one name, whatever its kind.
+func TestSpotNameIsTheSameInTracesAndRules(t *testing.T) {
+	for _, kind := range []string{KindRCA, KindWatch, KindReflection, KindReasoning, KindRSI} {
+		task := agentName(kind, "0190-aaaa-bbbb-cccc-dddddddddddd")
+		require.Equal(t, agentOf(kind), agentOf(roleOf(task)), kind)
+	}
+}

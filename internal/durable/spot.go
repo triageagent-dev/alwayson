@@ -334,11 +334,13 @@ func RunSpot(ctx context.Context, o Options, cfg SpotConfig) error {
 	if err != nil {
 		return fmt.Errorf("no traces, no spend: %w", err)
 	}
-	flush, err := t.start(ctx, "alwayson-spot-"+roleOf(o.AgentQueue), o.Tenant, "spot_"+roleOf(o.AgentQueue),
+	// The name its ADK agent has: ego's findings and the learned rules use it.
+	name := agentOf(roleOf(o.AgentQueue))
+	flush, err := t.start(ctx, "alwayson-spot-"+roleOf(o.AgentQueue), o.Tenant, name,
 		// A spot is one job: its spans are one session in ego.
 		attribute.String("ego.session_name", o.AgentQueue),
 		// One thread per kind of spot: each job is one turn of it.
-		attribute.String("ego.thread", agentspan.ThreadPrefix+"spot_"+roleOf(o.AgentQueue)))
+		attribute.String("ego.thread", agentspan.ThreadPrefix+name))
 	if err != nil {
 		return err
 	}
