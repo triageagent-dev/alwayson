@@ -453,13 +453,21 @@ func newAvatar(cfg config.Config, log zerolog.Logger, engine *chat.Engine) *avat
 	secret, err := avatar.Secret()
 	if err == nil {
 		var svc *avatar.Service
-		if svc, err = avatar.New(avatar.Options{Avatar: cfg.Avatar, Secret: secret, MaxDuration: cfg.AvatarMaxDuration, Brain: engine, Log: log}); err == nil {
+		if svc, err = avatar.New(avatar.Options{Avatar: cfg.Avatar, Secret: secret, MaxDuration: cfg.AvatarMaxDuration, Tools: list(cfg.AvatarTools), Brain: engine, Log: log}); err == nil {
 			log.Info().Str("component", "avatar").Msg("video call enabled")
 			return svc
 		}
 	}
 	log.Warn().Err(err).Str("component", "avatar").Msg("video call disabled")
 	return nil
+}
+
+// list splits a comma-separated flag; empty gives none.
+func list(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }
 
 func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, xr *xray.Client, loader *prompt.Loader) {

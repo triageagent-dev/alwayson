@@ -3,6 +3,7 @@ package avatar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,7 +86,7 @@ func newTest(t *testing.T, rw *fakeRunway, brain *fakeBrain) (*Service, *map[str
 	t.Helper()
 	srv := httptest.NewServer(rw)
 	t.Cleanup(srv.Close)
-	s, err := New(Options{Avatar: "preset:cat-character", Secret: "secret", Brain: brain, Log: zerolog.Nop()})
+	s, err := New(Options{Avatar: "preset:cat-character", Secret: "secret", Tools: []string{"*"}, Brain: brain, Log: zerolog.Nop()})
 	require.NoError(t, err)
 	s.runway.base, s.runway.poll = srv.URL, time.Millisecond
 	tools := map[string]handler{}
@@ -162,4 +163,36 @@ func TestALongReplyIsCut(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(reply), maxReply)
 	assert.True(t, strings.HasSuffix(reply, truncated))
+}
+
+func TestRunwaysLimits(t *testing.T) {
+	wide := &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{}, Required: []string{"z"}}
+	for i := range 25 {
+		wide.Properties[fmt.Sprintf("a%02d", i)] = &jsonschema.Schema{Type: "string", Description: strings.Repeat("é", 2000)}
+	}
+	wide.Properties["z"] = &jsonschema.Schema{Type: "string"}
+	for i := range 30 {
+		wide.Properties["z"].Enum = append(wide.Properties["z"].Enum, fmt.Sprint(i))
+	}
+	decls := []llm.ToolDecl{{Name: "xray_forget"}, {Name: "gh_get_me"}}
+	for i := range 30 {
+		decls = append(decls, llm.ToolDecl{Name: fmt.Sprintf("k8s_pods_%02d", i), Schema: wide})
+	}
+	decls = append(decls, llm.ToolDecl{Name: "get_health"}, llm.ToolDecl{Name: "k8s_events_list"})
+
+	got := manifest(decls, []string{"get_*", "*_events_list", "k8s_pods_*"})
+	require.Len(t, got, maxTools)
+	assert.Equal(t, "get_health", got[0].Name, "in the order of the patterns")
+	assert.Equal(t, "k8s_events_list", got[1].Name)
+	assert.Equal(t, endCallTool, got[len(got)-1].Name)
+	for _, tool := range got {
+		assert.NotContains(t, []string{"xray_forget", "gh_get_me"}, tool.Name, "only what is named")
+	}
+	p := got[2].Parameters
+	require.Len(t, p, maxParams)
+	assert.Equal(t, "z", p[0].Name, "the required one stays")
+	assert.Len(t, p[0].Enum, maxEnum)
+	assert.Len(t, []rune(p[1].Description), maxText)
+
+	assert.Len(t, manifest([]llm.ToolDecl{{Name: "forget"}, {Name: "get_issues"}}, DefaultTools), 2)
 }

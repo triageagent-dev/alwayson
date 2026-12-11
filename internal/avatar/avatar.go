@@ -56,6 +56,7 @@ type Options struct {
 	Secret      string // Runway API secret
 	BaseURL     string // Runway's API; empty is the public one
 	MaxDuration time.Duration
+	Tools       []string // names or patterns, in order; empty: DefaultTools
 	Brain       Brain
 	Log         zerolog.Logger
 }
@@ -115,6 +116,9 @@ func New(o Options) (*Service, error) {
 	if o.BaseURL == "" {
 		o.BaseURL = runwayURL
 	}
+	if len(o.Tools) == 0 {
+		o.Tools = DefaultTools
+	}
 	o.Log = o.Log.With().Str("component", "avatar").Logger()
 	return &Service{
 		o:      o,
@@ -146,7 +150,7 @@ func (s *Service) Start(ctx context.Context) (Call, error) {
 }
 
 func (s *Service) open(ctx context.Context, cur *session) (Call, error) {
-	tools := manifest(s.o.Brain.ToolDecls())
+	tools := manifest(s.o.Brain.ToolDecls(), s.o.Tools)
 	maxSeconds := int(s.o.MaxDuration.Seconds())
 	id, err := s.runway.create(ctx, sessionRequest{
 		Model:       runwayModel,

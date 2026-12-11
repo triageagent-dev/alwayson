@@ -78,6 +78,7 @@ type Config struct {
 	// Avatar is the Runway character of the web UI's video call; empty turns it off.
 	Avatar            string
 	AvatarMaxDuration time.Duration
+	AvatarTools       string // comma-separated; empty: the built-in list
 
 	ModelLimits        []string
 	ModelPrices        []string
@@ -272,6 +273,8 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"Gemini Live model for UI voice. Empty (default) uses --gemini-live-model (gemini-3.8-live).")
 	fs.StringVar(&c.Avatar, "avatar", c.Avatar,
 		"Runway character for a video call in the UI: the id of a custom character, or preset:<name> (for example preset:cat-character). Empty (default) turns it off. Needs RUNWAYML_API_SECRET_FILE or RUNWAYML_API_SECRET; Runway bills the calls by the minute.")
+	fs.StringVar(&c.AvatarTools, "avatar-tools", c.AvatarTools,
+		"Tools of the video call's character, comma-separated names or patterns such as k8s_pods_*, the first 19 that match in this order (Runway takes 20, one is hang-up). Empty (default): the agent's own tools and a few cluster reads.")
 	fs.DurationVar(&c.AvatarMaxDuration, "avatar-max-duration", c.AvatarMaxDuration,
 		"Longest one video call may last (default 5m).")
 	fs.Var((*stringList)(&c.ModelLimits), "model-limit",
