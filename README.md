@@ -58,7 +58,8 @@ a check now and `stop` ends it; in the team room, a message starts an RCA.
 - Secret: `RUNWAYML_API_SECRET_FILE` or `RUNWAYML_API_SECRET`. It stays on the server.
 - Runway bills by the minute: one call at a time, at most `--avatar-max-duration` (default 5m).
 - Runway allows a tool 8 seconds and takes 10000 characters of instructions; longer ones are cut.
-- Runway takes 20 tools of 20 parameters each. The character gets the agent's own tools and a few cluster reads; `--avatar-tools` changes the list.
+- Runway takes 20 tools of 20 parameters each. The character gets the agent's own tools, x-ray's service search, the team rooms and a few cluster reads; `--avatar-tools` changes the list.
+- It keeps its own Runway personality; how to work and the real service names are added to it.
 - Traces have the character's tool calls (agent `leader_avatar`), not its words or tokens, so ego does not score a call.
 - The browser needs the microphone (https or localhost) and reaches Runway's room itself.
 

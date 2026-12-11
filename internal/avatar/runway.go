@@ -99,6 +99,15 @@ func (c *client) create(ctx context.Context, req sessionRequest) (string, error)
 	return out.ID, nil
 }
 
+// personality is what the character was set up with in Runway.
+func (c *client) personality(ctx context.Context, id string) (string, error) {
+	var out struct {
+		Personality string `json:"personality"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v1/avatars/"+id, c.secret, nil, &out)
+	return out.Personality, err
+}
+
 // ready waits until the session can be joined and returns its key.
 func (c *client) ready(ctx context.Context, id string) (string, error) {
 	for {

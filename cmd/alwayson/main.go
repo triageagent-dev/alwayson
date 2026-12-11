@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -21,6 +22,7 @@ import (
 	"github.com/triageagent-dev/alwayson/internal/config"
 	"github.com/triageagent-dev/alwayson/internal/controller"
 	"github.com/triageagent-dev/alwayson/internal/durable"
+	"github.com/triageagent-dev/alwayson/internal/filter"
 	"github.com/triageagent-dev/alwayson/internal/gemini"
 	"github.com/triageagent-dev/alwayson/internal/issue"
 	"github.com/triageagent-dev/alwayson/internal/kube"
@@ -348,7 +350,7 @@ func run() error {
 			if leader != nil && durableOpts.MatrixURL != "" {
 				room = webRoom{leader}
 			}
-			character := newAvatar(cfg, log, engine.Load())
+			character := newAvatar(cfg, log, engine.Load(), sources.Services)
 			var video ui.Avatar
 			if character != nil {
 				video = character
@@ -446,20 +448,37 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 
 // newAvatar sets up the video call with the Runway character, which answers
 // with the same tools as chat and voice. Without it the UI is unchanged.
-func newAvatar(cfg config.Config, log zerolog.Logger, engine *chat.Engine) *avatar.Service {
+func newAvatar(cfg config.Config, log zerolog.Logger, engine *chat.Engine, catalog ui.ServiceQuerier) *avatar.Service {
 	if cfg.Avatar == "" {
 		return nil
 	}
 	secret, err := avatar.Secret()
 	if err == nil {
 		var svc *avatar.Service
-		if svc, err = avatar.New(avatar.Options{Avatar: cfg.Avatar, Secret: secret, MaxDuration: cfg.AvatarMaxDuration, Tools: list(cfg.AvatarTools), Brain: engine, Log: log}); err == nil {
+		if svc, err = avatar.New(avatar.Options{Avatar: cfg.Avatar, Secret: secret, MaxDuration: cfg.AvatarMaxDuration, Tools: list(cfg.AvatarTools), Brain: engine, Names: serviceNames(catalog), Map: cfg.XRayMap, Log: log}); err == nil {
 			log.Info().Str("component", "avatar").Msg("video call enabled")
 			return svc
 		}
 	}
 	log.Warn().Err(err).Str("component", "avatar").Msg("video call disabled")
 	return nil
+}
+
+// serviceNames lists the service map, for a character that hears names.
+func serviceNames(catalog ui.ServiceQuerier) func(context.Context) []string {
+	return func(ctx context.Context) []string {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		recs, _ := catalog.Query(ctx, observe.ServiceQuery{Refresh: true, Limit: filter.MaxLimit})
+		var names []string
+		for _, r := range recs {
+			if r.Name != "" {
+				names = append(names, r.Name)
+			}
+		}
+		slices.Sort(names)
+		return slices.Compact(names)
+	}
 }
 
 // list splits a comma-separated flag; empty gives none.

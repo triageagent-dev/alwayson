@@ -62,6 +62,12 @@ func (r leaderTools) Specs() []mcpserver.ToolSpec {
 	if r.next != nil {
 		out = r.next.Specs()
 	}
+	if r.l.o.MatrixURL != "" {
+		out = append(out,
+			mcpserver.ToolSpec{Name: toolReadRoom, Description: "Read the latest messages of a chat room: what the operator and the agent wrote, or what spots reported.", InputSchema: schema[readRoomArgs]()},
+			mcpserver.ToolSpec{Name: toolPostRoom, Description: "Write a message in the team chat room. Use it when asked to send, post or write something to the team.", InputSchema: schema[postRoomArgs]()},
+		)
+	}
 	return append(out,
 		mcpserver.ToolSpec{Name: toolStartRCA, Description: "Start a root cause analysis by a spot. Returns its id and first hypothesis; the full report comes later.", InputSchema: schema[rcaArgs]()},
 		mcpserver.ToolSpec{Name: toolGetRun, Description: "Where an investigation or watch is: state, hypothesis, report, checks.", InputSchema: schema[idArgs]()},
@@ -77,6 +83,14 @@ func (r leaderTools) Call(ctx context.Context, name string, args map[string]any)
 	str := func(k string) string { s, _ := args[k].(string); return s }
 	flag := func(k string) bool { b, _ := args[k].(bool); return b }
 	switch name {
+	case toolReadRoom:
+		limit, _ := args["limit"].(float64)
+		return r.l.ReadRoom(ctx, str("room"), int(limit))
+	case toolPostRoom:
+		if err := r.l.PostRoom(ctx, str("text")); err != nil {
+			return nil, err
+		}
+		return map[string]any{"posted": true}, nil
 	case toolStartRCA:
 		id, err := r.l.StartRCA(ctx, RCARequest{Subject: str("subject"), Namespace: str("namespace"), Object: str("object"), Watch: flag("watch")})
 		if err != nil {

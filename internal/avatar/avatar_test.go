@@ -63,6 +63,8 @@ func (f *fakeRunway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/realtime_sessions":
 		_ = json.NewDecoder(r.Body).Decode(&f.created)
 		_, _ = w.Write([]byte(`{"id":"s1"}`))
+	case strings.HasPrefix(r.URL.Path, "/v1/avatars/"):
+		_, _ = w.Write([]byte(`{"personality":"You are Mia."}`))
 	case r.Method == http.MethodGet:
 		if f.fail {
 			_, _ = w.Write([]byte(`{"status":"FAILED","failure":"no credits"}`))
@@ -111,7 +113,7 @@ func TestACall(t *testing.T) {
 
 	assert.Equal(t, avatarRef{Type: "runway-preset", PresetID: "cat-character"}, rw.created.Avatar)
 	assert.Equal(t, 300, rw.created.MaxDuration)
-	assert.True(t, strings.HasPrefix(rw.created.Personality, "you watch a cluster"))
+	assert.Contains(t, rw.created.Personality, "you watch a cluster")
 	require.Len(t, rw.created.Tools, 2, "the bad name is left out, end_call added")
 	got := rw.created.Tools[0]
 	assert.Equal(t, "backend_rpc", got.Type)
@@ -224,4 +226,46 @@ func TestRunwaysArguments(t *testing.T) {
 	_, err = (*tools)["recall_memory"](`{"tool":"recall_memory","args":{"query":"checkout"}}`)
 	require.NoError(t, err)
 	assert.Equal(t, want, brain.calls[0], "the arguments reach the tool")
+}
+
+func TestHeardNamesAndOwnPersonality(t *testing.T) {
+	rw, brain := &fakeRunway{}, &fakeBrain{}
+	s, tools, _ := newTest(t, rw, brain)
+	s.o.Avatar = "9fc66a67-a624-4dc4-bfb0-01b65c44f2fa"
+	s.o.Names = func(context.Context) []string { return []string{"ego", "kagent-controller", "ax-pool", "axpool"} }
+	_, err := s.Start(context.Background())
+	require.NoError(t, err)
+	defer s.Close()
+
+	assert.True(t, strings.HasPrefix(rw.created.Personality, "You are Mia.\n\n"), "the character keeps its own")
+	assert.Contains(t, rw.created.Personality, "kagent-controller")
+	assert.Contains(t, rw.created.Personality, "you watch a cluster")
+
+	for heard, want := range map[string]string{"k-agent-controller": "kagent-controller", "K Agent Controller": "kagent-controller", "AxPool": "AxPool", "nothing": "nothing"} {
+		args := map[string]any{"name": heard}
+		spell(args, s.o.Names(context.Background()))
+		assert.Equal(t, want, args["name"], heard)
+	}
+	_, err = (*tools)["recall_memory"](`{"tool":"recall_memory","args":{"query":"x"}}`)
+	require.NoError(t, err)
+}
+
+func TestASearchGetsTheServiceMap(t *testing.T) {
+	brain := &searchBrain{}
+	s, tools, _ := newTest(t, &fakeRunway{}, &fakeBrain{})
+	s.o.Brain, s.o.Map = brain, "abox-services"
+	_, err := s.Start(context.Background())
+	require.NoError(t, err)
+	defer s.Close()
+	_, err = (*tools)["xray_search_graph"](`{"args":{"query":"kagent"}}`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"query": "kagent", "map": "abox-services"}, brain.calls[0])
+}
+
+type searchBrain struct{ fakeBrain }
+
+func (*searchBrain) ToolDecls() []llm.ToolDecl {
+	return []llm.ToolDecl{{Name: "xray_search_graph", Schema: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{
+		"query": {Type: "string"}, "map": {Type: "string"},
+	}}}}
 }

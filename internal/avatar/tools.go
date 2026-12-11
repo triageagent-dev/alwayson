@@ -27,7 +27,7 @@ const (
 // is given: the agent's own tools, then a few reads of the cluster. The agent
 // has more than Runway takes.
 var DefaultTools = []string{
-	"get_*", "recall_memory", "search_memory",
+	"get_*", "*_search_graph", "recall_memory", "search_memory", "read_room", "post_to_room",
 	"start_rca", "control_watch", "run_reasoning", "run_self_check", "list_learned_rules",
 	"*_pods_list_in_namespace", "*_pods_log", "*_pods_get", "*_resources_get", "*_events_list",
 }

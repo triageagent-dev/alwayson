@@ -317,6 +317,8 @@ func TestJudgeReadsTheControllersStatus(t *testing.T) {
 
 func TestToolSchemasBuild(t *testing.T) {
 	require.Len(t, (&Leader{}).Tools(nil).Specs(), 6)
+	withRooms := (&Leader{o: Options{MatrixURL: "http://matrix"}}).Tools(nil)
+	require.Len(t, withRooms.Specs(), 8, "the rooms are tools where there is a messenger")
 	_, err := (&Leader{}).Tools(nil).Call(context.Background(), "start_rca", map[string]any{"subject": "x"})
 	require.ErrorIs(t, err, ErrNotReady)
 }

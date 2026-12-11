@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
@@ -36,8 +38,10 @@ const (
 	defaultMaxDuration = 5 * time.Minute
 )
 
-const note = "\n\nYou are on a video call with the user. Keep answers short and conversational; read numbers and ids plainly. " +
-	"Use your tools to read the cluster before you answer; do not guess."
+const note = "You are on a video call with the user. Keep answers short and conversational; read numbers and ids plainly. " +
+	"Use your tools to read the cluster before you answer; do not guess. " +
+	"You can read the team's chat rooms with read_room and write to the team with post_to_room; when asked to send or write something, do it. " +
+	"A name or a fact you do not find at once is searched for, with search_graph for services and recall_memory or search_memory for notes, before you say it is not there."
 
 // ErrBusy is returned while a call is running: calls are billed by the minute,
 // so there is one at a time.
@@ -58,7 +62,10 @@ type Options struct {
 	MaxDuration time.Duration
 	Tools       []string // names or patterns, in order; empty: DefaultTools
 	Brain       Brain
-	Log         zerolog.Logger
+	// Names are the service names, spoken ones are matched against them.
+	Names func(ctx context.Context) []string
+	Map   string // the x-ray map of the services, for a search that names none
+	Log   zerolog.Logger
 }
 
 // Call is what the browser needs to join.
@@ -149,13 +156,38 @@ func (s *Service) Start(ctx context.Context) (Call, error) {
 	return call, nil
 }
 
+// instructions are the character's own personality, then how to work here: the
+// call, the real service names, and the agent's chat prompt.
+func (s *Service) instructions(ctx context.Context, names []string) string {
+	var parts []string
+	if ref := refOf(s.o.Avatar); ref.Type == "custom" {
+		p, err := s.runway.personality(ctx, ref.AvatarID)
+		if err != nil {
+			s.o.Log.Warn().Err(err).Msg("the character's own personality was not read")
+		}
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	parts = append(parts, note)
+	if len(names) > 0 {
+		parts = append(parts, "The services here are: "+strings.Join(names, ", ")+". A name you hear is one of these; use its exact spelling in tool calls.")
+	}
+	parts = append(parts, s.o.Brain.SystemPrompt(ctx))
+	return cut(strings.Join(parts, "\n\n"), maxPersonality)
+}
+
 func (s *Service) open(ctx context.Context, cur *session) (Call, error) {
 	tools := manifest(s.o.Brain.ToolDecls(), s.o.Tools)
+	var names []string
+	if s.o.Names != nil {
+		names = s.o.Names(ctx)
+	}
 	maxSeconds := int(s.o.MaxDuration.Seconds())
 	id, err := s.runway.create(ctx, sessionRequest{
 		Model:       runwayModel,
 		Avatar:      refOf(s.o.Avatar),
-		Personality: cut(s.o.Brain.SystemPrompt(ctx)+note, maxPersonality),
+		Personality: s.instructions(ctx, names),
 		Tools:       tools,
 		MaxDuration: maxSeconds,
 	})
@@ -181,7 +213,7 @@ func (s *Service) open(ctx context.Context, cur *session) (Call, error) {
 	handlers := map[string]handler{}
 	for _, t := range tools {
 		if t.Type == "backend_rpc" {
-			handlers[t.Name] = s.handler(id, t)
+			handlers[t.Name] = s.handler(id, t, names)
 		}
 	}
 	leave, err := s.join(backend, handlers, func() { go s.end(cur, "room closed") })
@@ -248,7 +280,7 @@ func (s *Service) end(cur *session, why string) {
 }
 
 // handler runs one tool of the call, traced as a turn of the character.
-func (s *Service) handler(sessionID string, t Tool) handler {
+func (s *Service) handler(sessionID string, t Tool, names []string) handler {
 	declared := map[string]bool{}
 	for _, p := range t.Parameters {
 		declared[p.Name] = true
@@ -263,6 +295,10 @@ func (s *Service) handler(sessionID string, t Tool) handler {
 			if !declared[name] {
 				delete(args, name)
 			}
+		}
+		spell(args, names)
+		if m, _ := args["map"].(string); m == "" && s.o.Map != "" && declared["map"] && strings.HasSuffix(t.Name, "search_graph") {
+			args["map"] = s.o.Map
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), toolSeconds*time.Second)
 		defer cancel()
@@ -307,6 +343,35 @@ func decodeArgs(payload string) (map[string]any, error) {
 		args = map[string]any{}
 	}
 	return args, nil
+}
+
+// spell puts a service name that was heard back into its own spelling:
+// "k-agent-controller" is kagent-controller. Only one match counts.
+func spell(args map[string]any, names []string) {
+	for _, key := range []string{"name", "service", "subject", "object"} {
+		heard, ok := args[key].(string)
+		if !ok || heard == "" || slices.Contains(names, heard) {
+			continue
+		}
+		var match []string
+		for _, n := range names {
+			if letters(n) == letters(heard) {
+				match = append(match, n)
+			}
+		}
+		if len(match) == 1 {
+			args[key] = match[0]
+		}
+	}
+}
+
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }
 
 // cut shortens s to max bytes at a rune boundary and says so.
