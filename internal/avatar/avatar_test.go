@@ -196,3 +196,32 @@ func TestRunwaysLimits(t *testing.T) {
 
 	assert.Len(t, manifest([]llm.ToolDecl{{Name: "forget"}, {Name: "get_issues"}}, DefaultTools), 2)
 }
+
+func TestRunwaysArguments(t *testing.T) {
+	want := map[string]any{"query": "checkout"}
+	for _, payload := range []string{
+		`{"query":"checkout"}`,
+		`{"tool":"recall_memory","args":{"query":"checkout"}}`,
+		`"{\"tool\":\"recall_memory\",\"args\":{\"query\":\"checkout\"}}"`,
+	} {
+		got, err := decodeArgs(payload)
+		require.NoError(t, err, payload)
+		assert.Equal(t, want, got, payload)
+	}
+	for _, payload := range []string{"", `{"args":null}`, `{}`} {
+		got, err := decodeArgs(payload)
+		require.NoError(t, err, payload)
+		assert.NotNil(t, got)
+	}
+	_, err := decodeArgs("not json")
+	assert.Error(t, err)
+
+	brain := &fakeBrain{}
+	s, tools, _ := newTest(t, &fakeRunway{}, brain)
+	_, err = s.Start(context.Background())
+	require.NoError(t, err)
+	defer s.Close()
+	_, err = (*tools)["recall_memory"](`{"tool":"recall_memory","args":{"query":"checkout"}}`)
+	require.NoError(t, err)
+	assert.Equal(t, want, brain.calls[0], "the arguments reach the tool")
+}

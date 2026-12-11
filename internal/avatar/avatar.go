@@ -254,11 +254,10 @@ func (s *Service) handler(sessionID string, t Tool) handler {
 		declared[p.Name] = true
 	}
 	return func(payload string) (string, error) {
-		args := map[string]any{}
-		if payload != "" {
-			if err := json.Unmarshal([]byte(payload), &args); err != nil {
-				return "", errors.New("invalid JSON")
-			}
+		args, err := decodeArgs(payload)
+		if err != nil {
+			s.o.Log.Warn().Str("session", sessionID).Str("tool", t.Name).Msg("tool call with a payload that is not JSON")
+			return "", errors.New("invalid JSON")
 		}
 		for name := range args {
 			if !declared[name] {
@@ -267,17 +266,47 @@ func (s *Service) handler(sessionID string, t Tool) handler {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), toolSeconds*time.Second)
 		defer cancel()
+		started := time.Now()
 		turn, endTurn := agentspan.Turn(ctx, agentName, "", attribute.String("gen_ai.conversation.id", "avatar-"+sessionID))
 		tctx, done := agentspan.Tool(turn, t.Name, args)
 		out := s.o.Brain.CallTool(tctx, t.Name, args)
 		done(out, nil)
 		endTurn("", nil)
+		_, failed := out["error"]
+		// Names and timing only: what was said and read stays out of the log.
+		s.o.Log.Info().Str("session", sessionID).Str("tool", t.Name).Int("args", len(args)).Bool("failed", failed).Dur("took", time.Since(started)).Msg("video call tool")
 		b, err := json.Marshal(out)
 		if err != nil {
 			return "", errors.New("the result could not be encoded")
 		}
 		return cut(string(b), maxReply), nil
 	}
+}
+
+// decodeArgs unwraps what Runway sends: a {"tool":…,"args":{…}} envelope,
+// sometimes itself encoded as a JSON string. Either layer may be missing.
+func decodeArgs(payload string) (map[string]any, error) {
+	args := map[string]any{}
+	if payload == "" {
+		return args, nil
+	}
+	var inner string
+	if payload[0] == '"' && json.Unmarshal([]byte(payload), &inner) == nil {
+		payload = inner
+	}
+	var envelope struct {
+		Args json.RawMessage `json:"args"`
+	}
+	if json.Unmarshal([]byte(payload), &envelope) == nil && len(envelope.Args) > 0 {
+		payload = string(envelope.Args)
+	}
+	if err := json.Unmarshal([]byte(payload), &args); err != nil {
+		return nil, err
+	}
+	if args == nil { // "args": null
+		args = map[string]any{}
+	}
+	return args, nil
 }
 
 // cut shortens s to max bytes at a rune boundary and says so.
