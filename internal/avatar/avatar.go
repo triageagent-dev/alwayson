@@ -41,7 +41,8 @@ const (
 const note = "You are on a video call with the user. Keep answers short and conversational; read numbers and ids plainly. " +
 	"Use your tools to read the cluster before you answer; do not guess. " +
 	"You can read the team's chat rooms with read_room and write to the team with post_to_room; when asked to send or write something, do it. " +
-	"A name or a fact you do not find at once is searched for, with search_graph for services and recall_memory or search_memory for notes, before you say it is not there."
+	"A name or a fact you do not find at once is searched for, with search_graph for services and recall_memory or search_memory for notes, before you say it is not there. " +
+	"Never end the call without saying goodbye: when the user is done or says goodbye, say goodbye to them out loud, finish the sentence, and only then call end_call."
 
 // ErrBusy is returned while a call is running: calls are billed by the minute,
 // so there is one at a time.

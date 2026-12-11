@@ -187,6 +187,6 @@ func manifest(decls []llm.ToolDecl, patterns []string) []Tool {
 	}
 	return append(out, Tool{
 		Type: "client_event", Name: endCallTool, Parameters: []Param{},
-		Description: "Hang up. Use it once the person has said goodbye. Say your goodbye first: the call ends a moment after this.",
+		Description: "Hang up. Use it once the person has said goodbye. Say goodbye out loud and finish saying it before you call this: the call ends a moment after.",
 	})
 }

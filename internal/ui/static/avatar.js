@@ -34,7 +34,7 @@ export class AvatarCall {
       let m;
       try { m = JSON.parse(new TextDecoder().decode(payload)); } catch { return; }
       // The character says goodbye, then asks to hang up.
-      if (m?.type === 'client_event' && m.tool === 'end_call') setTimeout(() => this.stop(), 2500);
+      if (m?.type === 'client_event' && m.tool === 'end_call') setTimeout(() => this.stop(), 4000);
     });
     room.on(lk.RoomEvent.TranscriptionReceived, (segments, participant) => {
       const role = participant?.identity === room.localParticipant.identity ? 'user' : 'model';
