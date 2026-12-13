@@ -39,6 +39,7 @@ type ToolInfo struct {
 
 type conn struct {
 	name    string
+	spec    ServerSpec
 	session *mcp.ClientSession
 	info    *mcp.Implementation
 	tools   []ToolInfo
@@ -50,6 +51,8 @@ type Manager struct {
 	conns   map[string]*conn
 	log     zerolog.Logger
 	timeout time.Duration
+	client  *mcp.Client
+	redial  sync.Mutex // one reconnect at a time
 }
 
 // Connect dials every spec. Individual failures are logged at warn and skipped
@@ -65,6 +68,7 @@ func Connect(ctx context.Context, specs []ServerSpec, log zerolog.Logger) *Manag
 		timeout: 15 * time.Second,
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "alwayson", Version: version.Version}, nil)
+	m.client = client
 	for _, spec := range specs {
 		if err := m.connectOne(ctx, client, spec); err != nil {
 			m.log.Warn().Err(err).Str("server", spec.Name).Msg("mcp server connect failed")
@@ -115,7 +119,7 @@ func (m *Manager) connectOne(ctx context.Context, client *mcp.Client, spec Serve
 		_ = prev
 		return fmt.Errorf("duplicate mcp server name %q", spec.Name)
 	}
-	m.conns[spec.Name] = &conn{name: spec.Name, session: session, info: info, tools: out}
+	m.conns[spec.Name] = &conn{name: spec.Name, spec: spec, session: session, info: info, tools: out}
 	m.mu.Unlock()
 	m.log.Info().
 		Str("server", spec.Name).
@@ -195,7 +199,35 @@ func listAllTools(ctx context.Context, session *mcp.ClientSession) ([]*mcp.Tool,
 	return tools, nil
 }
 
-// CallTool invokes a tool on a named server. Nil-safe.
+// readOnlyTools are the upstream tools that only read. Only these are sent
+// again after a reconnect: any other tool (remember, forget,
+// update_code_graph, or one this list does not know) may already have run on
+// the server before the connection dropped, and repeating it could apply the
+// write twice.
+var readOnlyTools = map[string]bool{
+	"search_graph":      true,
+	"search_graph_docs": true,
+	"get_graph_node":    true,
+	"get_graph_impact":  true,
+	"get_graph_risk":    true,
+	"get_graph_stats":   true,
+	"recall":            true,
+	"list_skills":       true,
+	"get_skill":         true,
+}
+
+// retryAfterReconnect reports whether tool may be repeated after the client
+// reconnected. Tools not known to be read-only are not repeated.
+func retryAfterReconnect(tool string) bool {
+	return readOnlyTools[tool]
+}
+
+// CallTool invokes a tool on a named server. Nil-safe. When the server no
+// longer knows the session (it restarted) or the connection is closed, it
+// connects again once. A read-only tool (see readOnlyTools) is then repeated;
+// any other tool is not sent again and the original error is returned, so a
+// write that may have run is not applied twice. The next call uses the new
+// session. A tool's own error is not repeated.
 func (m *Manager) CallTool(ctx context.Context, server, tool string, args map[string]any) (*mcp.CallToolResult, error) {
 	if m == nil {
 		return nil, ErrDisabled
@@ -206,7 +238,61 @@ func (m *Manager) CallTool(ctx context.Context, server, tool string, args map[st
 	if !ok || c == nil || c.session == nil {
 		return nil, fmt.Errorf("mcp server %q is not connected", server)
 	}
-	return c.session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	params := &mcp.CallToolParams{Name: tool, Arguments: args}
+	res, err := c.session.CallTool(ctx, params)
+	if err == nil || !sessionGone(err) || ctx.Err() != nil {
+		return res, err
+	}
+	session, rerr := m.reconnect(ctx, c)
+	if rerr != nil {
+		m.log.Warn().Err(rerr).Str("server", server).Msg("mcp server reconnect failed")
+		return nil, err
+	}
+	if !retryAfterReconnect(tool) {
+		m.log.Warn().Err(err).Str("server", server).Str("tool", tool).
+			Msg("mcp server reconnected; tool is not known to be read-only and was not repeated")
+		return nil, err
+	}
+	return session.CallTool(ctx, params)
+}
+
+// sessionGone tells a lost session or connection from an error of the call.
+func sessionGone(err error) bool {
+	return errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, mcp.ErrConnectionClosed)
+}
+
+// reconnect replaces c's session with a new one to the same server. Calls
+// that fail together share one reconnect: the later ones take the new session.
+func (m *Manager) reconnect(ctx context.Context, c *conn) (*mcp.ClientSession, error) {
+	m.redial.Lock()
+	defer m.redial.Unlock()
+	m.mu.RLock()
+	cur := m.conns[c.name]
+	m.mu.RUnlock()
+	if cur == nil {
+		return nil, fmt.Errorf("mcp server %q is not connected", c.name)
+	}
+	if cur.session != c.session {
+		return cur.session, nil
+	}
+	transport, err := transportFor(c.spec)
+	if err != nil {
+		return nil, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	session, err := m.client.Connect(cctx, transport, nil)
+	if err != nil {
+		return nil, err
+	}
+	next := *cur
+	next.session = session
+	m.mu.Lock()
+	m.conns[c.name] = &next
+	m.mu.Unlock()
+	_ = cur.session.Close()
+	m.log.Info().Str("server", c.name).Msg("mcp server reconnected")
+	return session, nil
 }
 
 // ListTools returns tools for one server, or all servers if server is empty. Nil-safe.
