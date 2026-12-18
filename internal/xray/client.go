@@ -372,7 +372,12 @@ func (c *Client) getNode(ctx context.Context, qn string) (*nodeView, error) {
 }
 
 func (c *Client) fillEdges(ctx context.Context, svc *Service) {
-	if len(svc.Upstream) > 0 && len(svc.Downstream) > 0 {
+	// A node that names any link is complete: an entry service has calls and no
+	// called_by, a leaf has called_by and no calls. get_graph_impact (every node a
+	// failure reaches, in both directions) is only a fallback for a node that names
+	// none; filling an entry's empty Upstream from it put the services it calls
+	// into its called_by.
+	if len(svc.Upstream) > 0 || len(svc.Downstream) > 0 {
 		return
 	}
 	body, err := c.call(ctx, "get_graph_impact", map[string]any{"seeds": []string{svc.QN}})

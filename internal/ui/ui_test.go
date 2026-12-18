@@ -96,7 +96,7 @@ func TestToolEndpointTypesArgs(t *testing.T) {
 
 func TestGraph(t *testing.T) {
 	svcs := services{
-		{Name: "checkout", Tier: 1, TierKnown: true, Upstream: []string{"payments", "db"}, Downstream: []string{"web"}},
+		{Name: "checkout", Tier: 1, TierKnown: true, Downstream: []string{"payments", "db"}, Upstream: []string{"web"}},
 		{Name: "payments"},
 	}
 	iss := issues{
@@ -344,7 +344,7 @@ func TestGraphLoadsCatalogWhenCacheEmpty(t *testing.T) {
 	cat := &fakeCatalog{
 		cached: []observe.ServiceRecord{{Name: "extra"}},
 		out: []observe.ServiceRecord{
-			{Name: "api", Namespace: "prod", Upstream: []string{"db"}},
+			{Name: "api", Namespace: "prod", Downstream: []string{"db"}},
 			{Name: "db"},
 		},
 	}
@@ -476,5 +476,35 @@ func TestUsageAPI(t *testing.T) {
 	}
 	if snap.Models[0].Windows["day"].Tokens != 4 {
 		t.Fatalf("day tokens = %+v", snap.Models[0].Windows["day"])
+	}
+}
+
+// Upstream holds a service's called_by and Downstream its calls: an edge points
+// from the service that calls to the service it calls, the one it depends on.
+func TestGraphEdgesPointToTheServiceCalled(t *testing.T) {
+	svcs := services{
+		{Name: "api", Upstream: []string{"web"}, Downstream: []string{"db"}},
+	}
+	srv := httptest.NewServer(Handler(Options{Services: svcs}))
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/api/graph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var g struct {
+		Edges []GraphEdge `json:"edges"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&g); err != nil {
+		t.Fatal(err)
+	}
+	want := map[GraphEdge]bool{{"web", "api"}: true, {"api", "db"}: true}
+	if len(g.Edges) != 2 {
+		t.Fatalf("edges %+v", g.Edges)
+	}
+	for _, e := range g.Edges {
+		if !want[e] {
+			t.Fatalf("edge %+v points the wrong way", e)
+		}
 	}
 }

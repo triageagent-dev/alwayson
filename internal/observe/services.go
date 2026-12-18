@@ -26,8 +26,8 @@ type ServiceRecord struct {
 	GraphSeverity   string
 	LastLookedUp    time.Time
 	OpenIssues      int
-	Upstream        []string // service names this one depends on (graph edges)
-	Downstream      []string // service names that depend on this one
+	Upstream        []string // called_by: services that call this one
+	Downstream      []string // calls: services this one calls, so depends on
 }
 
 // ServiceQuery filters the service cache or triggers a live x-ray lookup.

@@ -261,13 +261,15 @@ func (o Options) graph(w http.ResponseWriter, r *http.Request) {
 		for _, u := range ups {
 			if u = strings.TrimSpace(u); u != "" && u != from {
 				add(u)
-				edges[GraphEdge{Source: from, Target: u}] = true
+				// ups are called_by: those services call this one and depend on it.
+				edges[GraphEdge{Source: u, Target: from}] = true
 			}
 		}
 		for _, d := range downs {
 			if d = strings.TrimSpace(d); d != "" && d != from {
 				add(d)
-				edges[GraphEdge{Source: d, Target: from}] = true
+				// downs are calls: this service calls them and depends on them.
+				edges[GraphEdge{Source: from, Target: d}] = true
 			}
 		}
 	}

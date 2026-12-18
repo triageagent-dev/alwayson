@@ -569,3 +569,27 @@ func TestSearchLogIncludesMap(t *testing.T) {
 		t.Fatalf("log map = %v", found["map"])
 	}
 }
+
+// An entry service has calls and no called_by: get_graph_impact (what its failure
+// reaches, both ways) must not become its called_by.
+func TestAnEntryServiceGetsNoCalledByFromImpact(t *testing.T) {
+	caller := fakeCaller{tools: map[string]any{
+		"search_graph": map[string]any{
+			"results": []any{map[string]any{"qn": "map//svc/frontend", "kind": "Service", "title": "frontend"}},
+		},
+		"get_graph_node": map[string]any{
+			"qn": "map//svc/frontend", "title": "frontend", "calls": []any{"map//svc/api"},
+		},
+		"get_graph_impact": map[string]any{
+			"impacted": []any{map[string]any{"QN": "map//svc/api"}, map[string]any{"QN": "map//svc/db"}},
+		},
+	}}
+	c := New(caller, "xray", zerolog.Nop())
+	svc, err := c.FindService(context.Background(), "frontend", "", nil)
+	if err != nil || svc == nil {
+		t.Fatalf("FindService: %v %v", svc, err)
+	}
+	if len(svc.Upstream) != 0 || len(svc.Downstream) != 1 {
+		t.Fatalf("upstream = %v, downstream = %v", svc.Upstream, svc.Downstream)
+	}
+}

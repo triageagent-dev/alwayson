@@ -247,18 +247,18 @@ type ServiceView struct {
 	Tier         int      `json:"tier,omitempty" jsonschema:"tier when known"`
 	Team         string   `json:"team,omitempty"`
 	Domain       string   `json:"domain,omitempty"`
-	Dependents   int      `json:"dependents,omitempty" jsonschema:"count of downstream dependents when known"`
+	Dependents   int      `json:"dependents,omitempty" jsonschema:"count of the services that depend on this one (called_by, directly or through others) when known"`
 	Severity     string   `json:"severity,omitempty"`
 	LastLookedUp string   `json:"last_looked_up,omitempty"`
 	OpenIssues   int      `json:"open_issue_count,omitempty"`
-	Upstream     []string `json:"upstream" jsonschema:"service names this one depends on (edges from get_graph_node / get_graph_impact)"`
-	Downstream   []string `json:"downstream" jsonschema:"service names that depend on this one"`
+	Upstream     []string `json:"upstream" jsonschema:"called_by: service names that call this one"`
+	Downstream   []string `json:"downstream" jsonschema:"calls: service names this one calls, so depends on"`
 }
 
 type getDependenciesArgs struct {
 	Name      string `json:"name,omitempty" jsonschema:"service name; provide name or qn"`
 	QN        string `json:"qn,omitempty" jsonschema:"exact qualified name from x-ray; provide name or qn"`
-	Direction string `json:"direction,omitempty" jsonschema:"up (what this service depends on), down (what depends on this service), or both (default)"`
+	Direction string `json:"direction,omitempty" jsonschema:"up (called_by: what calls this service), down (calls: what this service calls, so depends on), or both (default)"`
 	Depth     int    `json:"depth,omitempty" jsonschema:"hops to walk, 1-3, default 1"`
 }
 
@@ -267,8 +267,8 @@ type getDependenciesOut struct {
 	QN         string          `json:"qn,omitempty"`
 	Direction  string          `json:"direction"`
 	Depth      int             `json:"depth"`
-	Upstream   []DependencyHop `json:"upstream" jsonschema:"services this one depends on, out to depth; empty when direction=down"`
-	Downstream []DependencyHop `json:"downstream" jsonschema:"services that depend on this one, out to depth; empty when direction=up"`
+	Upstream   []DependencyHop `json:"upstream" jsonschema:"called_by out to depth: services that call this one, directly or through others; empty when direction=down"`
+	Downstream []DependencyHop `json:"downstream" jsonschema:"calls out to depth: services this one calls, directly or through others; empty when direction=up"`
 	Note       string          `json:"note,omitempty"`
 }
 
